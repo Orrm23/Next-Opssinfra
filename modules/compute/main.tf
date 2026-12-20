@@ -21,6 +21,46 @@ resource "azurerm_network_interface" "nic" {
   }
 }
 
+resource "azurerm_network_security_group" "web" {
+  for_each = var.virtual_machines
+
+  name                = "${each.value.name}-nsg"
+  location            = var.resource_groups[each.value.resource_group_key].location
+  resource_group_name = var.resource_groups[each.value.resource_group_key].name
+  tags                = var.tags
+
+  security_rule {
+    name                       = "allow-http"
+    priority                   = 100
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "80"
+    source_address_prefix      = "*"
+    destination_address_prefix = "*"
+  }
+
+  security_rule {
+    name                       = "allow-https"
+    priority                   = 110
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "443"
+    source_address_prefix      = "*"
+    destination_address_prefix = "*"
+  }
+}
+
+resource "azurerm_network_interface_security_group_association" "web" {
+  for_each = var.virtual_machines
+
+  network_interface_id      = azurerm_network_interface.nic[each.key].id
+  network_security_group_id = azurerm_network_security_group.web[each.key].id
+}
+
 resource "azurerm_linux_virtual_machine" "vm" {
   for_each = var.virtual_machines
 
@@ -47,4 +87,32 @@ resource "azurerm_linux_virtual_machine" "vm" {
     sku       = "22_04-lts"
     version   = "latest"
   }
+
+}
+
+resource "azurerm_virtual_machine_extension" "install_nginx" {
+  for_each = var.virtual_machines
+
+  name                       = "install-nginx"
+  virtual_machine_id         = azurerm_linux_virtual_machine.vm[each.key].id
+  publisher                  = "Microsoft.Azure.Extensions"
+  type                       = "CustomScript"
+  type_handler_version       = "2.1"
+  auto_upgrade_minor_version = true
+
+  protected_settings = jsonencode({
+    script = base64encode(<<-SCRIPT
+      #!/bin/bash
+      set -e
+
+      # Update package index and install NGINX
+      apt-get update -y
+      apt-get install -y nginx
+
+      # Enable and start the NGINX service
+      systemctl enable nginx
+      systemctl start nginx
+    SCRIPT
+    )
+  })
 }
